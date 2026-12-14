@@ -133,7 +133,7 @@ button.b.r{background:#7f1d1d}
 
   <h3>PIN</h3>
   <button class="b g" id="chpin">PIN'i değiştir</button>
-  <p style="color:#666;font-size:12px;margin-top:24px">Uygulama sürümü: 6</p>
+  <p style="color:#666;font-size:12px;margin-top:24px">Uygulama sürümü: 7</p>
 </div>
 
 <script>
@@ -168,7 +168,7 @@ let ytReady=new Promise(res=>{
 /* ---------- Feed ---------- */
 const feed=$('#feed'),pwrap=$('#pwrap'),infobar=$('#infobar'),snd=$('#snd'),pbtn={style:{}},touch=$('#touch');
 const track=h('div',{id:'track'});feed.appendChild(track);
-let list=[],slides=[],cur=-1,player=null,ready=false,muted=true,state=-1,wd=null,drag=false,moved=false;
+let list=[],slides=[],cur=-1,loaded=-1,pf=false,player=null,ready=false,muted=true,state=-1,wd=null,drag=false,moved=false;
 let query='';
 const H=()=>feed.clientHeight||window.innerHeight;
 function place(anim,dy){
@@ -202,7 +202,7 @@ function observeAll(){}
 
 function stopVideo(){
   clearTimeout(wd);
-  pwrap.classList.remove('on');pbtn.style.display='none';state=-1;
+  pwrap.classList.remove('on');pbtn.style.display='none';state=-1;loaded=-1;
   if(player&&ready){try{player.stopVideo()}catch(e){}}
   slides.forEach(s=>s.classList.remove('playing'));
 }
@@ -218,16 +218,22 @@ function checkSound(){
 function loadCurrent(){
   if(!player||!ready||cur<0||!list[cur])return;
   clearTimeout(wd);
-  try{ if(muted)player.mute(); else player.unMute(); player.loadVideoById({videoId:list[cur].id,suggestedQuality:'large'}); }catch(e){}
+  try{ if(muted)player.mute(); else player.unMute(); player.loadVideoById({videoId:list[cur].id,suggestedQuality:'medium'}); loaded=cur; }catch(e){}
   const i=cur;
   // Sesli otomatik oynatma engellenirse sessiz başlat
   wd=setTimeout(()=>{
     if(cur===i&&state!==1&&state!==3&&state!==2){ muted=true; try{player.mute();player.playVideo()}catch(e){} }
   },2500);
 }
+// Kaydırma sırasında bir sonraki videoyu daha parmak bırakılmadan yüklemeye başla
+function prefetch(i){
+  if(!player||!ready||loaded===i||!list[i])return;
+  clearTimeout(wd);
+  try{ if(muted)player.mute(); else player.unMute(); player.loadVideoById({videoId:list[i].id,suggestedQuality:'medium'}); loaded=i; state=-1; }catch(e){}
+}
 async function activate(i){
   if(i===cur)return;
-  cur=i;pwrap.classList.remove('on');pbtn.style.display='none';state=-1;
+  cur=i;pwrap.classList.remove('on');pbtn.style.display='none';if(loaded!==i)state=-1;
   slides.forEach(s=>s.classList.remove('playing'));
   const v=list[i];if(!v)return;
   infobar.innerHTML='';infobar.append(h('b',{},v.channel||''),h('span',{},v.title||''));infobar.style.opacity=1;
@@ -242,38 +248,40 @@ async function activate(i){
         onStateChange:e=>{
           if(cur<0||!slides[cur])return;
           state=e.data;
-          if(e.data===1){slides[cur].classList.add('playing');pbtn.style.display='none';clearTimeout(wd);if(!(drag&&moved))pwrap.classList.add('on')}
+          if(e.data===1&&loaded===cur){slides[cur].classList.add('playing');clearTimeout(wd);if(!(drag&&moved))pwrap.classList.add('on')}
           if(e.data===2){pwrap.classList.remove('on')}
-          if(e.data===0)next();
+          if(e.data===0&&loaded===cur)next();
         },
         onError:()=>{ if(cur>=0)setTimeout(next,600); }
       }
     });
-  } else if(ready){ loadCurrent(); }
+  } else if(ready){ if(loaded!==i)loadCurrent(); }
 }
 function go(i){
   if(!slides.length)return;
   i=Math.max(0,Math.min(slides.length-1,i));
   if(i===cur){
     place(true,0);
-    setTimeout(()=>{ if(!drag&&state===1)pwrap.classList.add('on') },290);
+    if(loaded!==cur)loadCurrent();
+    setTimeout(()=>{ if(!drag&&state===1&&loaded===cur)pwrap.classList.add('on') },290);
     return;
   }
   pwrap.classList.remove('on');
   activate(i);
   place(true,0);
+  setTimeout(()=>{ if(!drag&&state===1&&loaded===cur)pwrap.classList.add('on') },290);
 }
 function next(){ if(cur+1<slides.length)go(cur+1); else {cur=-1;place(false,0);activate(0);} }
 function toggle(){
   if(!player||!ready||cur<0)return;
   const st=player.getPlayerState();
-  if(st===1)player.pauseVideo();else player.playVideo();
+  if(st===1){pwrap.classList.remove('on');player.pauseVideo();}else player.playVideo();
 }
 
 /* Dokunma / kaydırma: ekranı kaplayan şeffaf katman (YouTube'a dokunulamaz) */
 let y0=0,dy=0,t0=0,firstTouch=true,unmutedNow=false;
 touch.addEventListener('pointerdown',e=>{
-  drag=true;moved=false;unmutedNow=false;y0=e.clientY;dy=0;t0=Date.now();
+  drag=true;moved=false;pf=false;unmutedNow=false;y0=e.clientY;dy=0;t0=Date.now();
   try{touch.setPointerCapture(e.pointerId)}catch(x){}
   if(firstTouch&&muted){ firstTouch=false;unmutedNow=true; setMuted(false); try{player&&player.playVideo()}catch(x){} checkSound(); }
 });
@@ -281,6 +289,10 @@ touch.addEventListener('pointermove',e=>{
   if(!drag)return;
   dy=e.clientY-y0;
   if(!moved&&Math.abs(dy)>10){moved=true;pwrap.classList.remove('on')}
+  if(moved&&!pf){
+    const ad=Math.abs(dy),vel=ad/Math.max(1,Date.now()-t0);
+    if(ad>H()*0.18||(ad>30&&vel>0.4)){const tgt=dy<0?cur+1:cur-1;if(tgt>=0&&tgt<slides.length){pf=true;prefetch(tgt)}}
+  }
   if(moved){
     let d=dy;
     if((cur===0&&d>0)||(cur===slides.length-1&&d<0))d=d/3; // uçlarda esneme
@@ -523,6 +535,11 @@ $('#doimport').onclick=async()=>{
 };$('#chpin').onclick=()=>askPin('new',()=>{$('#msg').textContent='PIN değişti.'});
 
 /* ---------- init ---------- */
+const APP_VER=7;
+fetch('index.html?cb='+Date.now(),{cache:'no-store'}).then(r=>r.text()).then(x=>{
+  const m=x.match(/const APP_VER=(\d+)/);
+  if(m&&+m[1]>APP_VER){ (window.caches?caches.keys().then(k=>Promise.all(k.map(n=>caches.delete(n)))):Promise.resolve()).then(()=>location.reload(),()=>location.reload()); }
+}).catch(()=>{});
 buildFeed();observeAll();
 if(S.channels.length&&Date.now()-S.last>12*3600*1000){
   syncAll().then(r=>{if(r.tot&&!list.length){buildFeed();observeAll()}}).catch(()=>{});
