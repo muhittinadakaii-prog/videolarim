@@ -91,10 +91,15 @@ button.b.r{background:#7f1d1d}
 <div class="overlay" id="admin">
   <div class="row"><h2 style="flex:1">Ebeveyn paneli</h2><button class="b g" id="close">Kapat</button></div>
 
-  <h3>KANAL EKLE (kanalın videoları otomatik gelir)</h3>
-  <input id="chin" placeholder="@kanaladi veya kanal bağlantısı">
-  <div class="row"><button class="b" id="addch">Kanal ekle</button><button class="b g" id="refch">Kanalları yenile</button></div>
+  <h3>KANAL ARA VE EKLE</h3>
+  <input id="chin" placeholder="Kanal adı (ör. Çikolog) veya @kanaladi">
+  <div class="row"><button class="b" id="searchch">Ara</button><button class="b g" id="refch">Kanalları yenile</button></div>
   <div id="chmsg" style="margin-top:8px;font-size:14px;color:#9ca3af;white-space:pre-wrap"></div>
+  <div id="chres"></div>
+
+  <h3>YOUTUBE API ANAHTARI (kanal aramak için gerekli)</h3>
+  <input id="apikey" type="password" placeholder="AIza..." autocomplete="off">
+  <button class="b g" id="savekey">Anahtarı kaydet</button>
 
   <h3>TEK TEK VİDEO EKLE</h3>
   <textarea id="urls" placeholder="YouTube video veya Shorts bağlantılarını yapıştırın (her satıra bir tane)"></textarea>
@@ -117,7 +122,7 @@ button.b.r{background:#7f1d1d}
 (function(){
 const $=s=>document.querySelector(s);
 const KEY='kt1';
-let S={videos:[],off:[],pin:null,channels:[],last:0};
+let S={videos:[],off:[],pin:null,channels:[],last:0,apiKey:''};
 try{Object.assign(S,JSON.parse(localStorage.getItem(KEY))||{})}catch(e){}
 const save=()=>localStorage.setItem(KEY,JSON.stringify(S));
 
@@ -229,65 +234,95 @@ $('#sx').onclick=()=>$('#sbar').classList.remove('show');
 $('#sin').addEventListener('keydown',e=>{if(e.key==='Enter')setQuery($('#sin').value)});
 $('#chip').onclick=()=>{$('#sin').value='';setQuery('')};
 
-/* ---------- Kanal içe aktarma (RSS) ---------- */
-const PROXIES=[u=>'https://api.allorigins.win/raw?url='+encodeURIComponent(u),u=>'https://corsproxy.io/?'+encodeURIComponent(u)];
-async function viaProxy(u){
-  for(const p of PROXIES){
-    try{const r=await fetch(p(u));if(r.ok){const t=await r.text();if(t&&t.length>50)return t}}catch(e){}
+/* ---------- Kanal arama / içe aktarma (YouTube Data API) ---------- */
+const API='https://www.googleapis.com/youtube/v3/';
+async function yt(path,params){
+  if(!S.apiKey)throw new Error('Önce aşağıdaki "YouTube API anahtarı" bölümüne anahtarı yapıştırıp kaydedin.');
+  const u=API+path+'?'+new URLSearchParams(Object.assign({key:S.apiKey},params));
+  const r=await fetch(u);
+  const j=await r.json().catch(()=>({}));
+  if(!r.ok){throw new Error(((j.error&&j.error.message)||('Hata '+r.status)).replace(/<[^>]+>/g,''))}
+  return j;
+}
+const fixImg=u=>!u?'':(u.startsWith('//')?'https:'+u:u);
+async function searchChannels(q){
+  q=q.trim();
+  let m=q.match(/@[\w.\-%]+/);
+  if(m){
+    const j=await yt('channels',{part:'snippet',forHandle:m[0]});
+    return (j.items||[]).map(x=>({id:x.id,name:x.snippet.title,img:fixImg(x.snippet.thumbnails&&x.snippet.thumbnails.default.url),desc:x.snippet.customUrl||''}));
   }
-  throw new Error('proxy');
+  m=q.match(/(UC[\w-]{22})/);
+  if(m){
+    const j=await yt('channels',{part:'snippet',id:m[1]});
+    return (j.items||[]).map(x=>({id:x.id,name:x.snippet.title,img:fixImg(x.snippet.thumbnails&&x.snippet.thumbnails.default.url),desc:x.snippet.customUrl||''}));
+  }
+  const j=await yt('search',{part:'snippet',type:'channel',maxResults:10,q});
+  return (j.items||[]).map(x=>({id:x.snippet.channelId||(x.id&&x.id.channelId),name:x.snippet.title,img:fixImg(x.snippet.thumbnails&&x.snippet.thumbnails.default.url),desc:x.snippet.description||''}));
 }
-async function resolveChannel(t){
-  t=t.trim();
-  let m=t.match(/(UC[\w-]{22})/);if(m)return m[1];
-  let url;
-  m=t.match(/@[\w.\-%]+/);
-  if(m)url='https://www.youtube.com/'+m[0];
-  else if(/^https?:\/\//.test(t))url=t;
-  else return null;
-  const html=await viaProxy(url);
-  m=html.match(/"externalId":"(UC[\w-]{22})"/)||html.match(/"channelId":"(UC[\w-]{22})"/)||html.match(/channel\/(UC[\w-]{22})/);
-  return m?m[1]:null;
-}
-async function syncChannel(ch){
-  const xml=await viaProxy('https://www.youtube.com/feeds/videos.xml?channel_id='+ch.id);
-  const doc=new DOMParser().parseFromString(xml,'text/xml');
-  const name=(doc.querySelector('feed > author > name')||{}).textContent||ch.name||'Diğer';
-  ch.name=name;let n=0;
-  doc.querySelectorAll('entry').forEach(en=>{
-    const id=(en.getElementsByTagName('yt:videoId')[0]||{}).textContent;
-    const title=(en.getElementsByTagName('title')[0]||{}).textContent||id;
-    if(id&&!S.videos.some(v=>v.id===id)){S.videos.push({id,title,channel:name});n++}
-  });
+async function syncChannel(ch,pages){
+  pages=pages||1;
+  let tok='',n=0;
+  for(let p=0;p<pages;p++){
+    const prm={part:'snippet',playlistId:'UU'+ch.id.slice(2),maxResults:50};
+    if(tok)prm.pageToken=tok;
+    const j=await yt('playlistItems',prm);
+    (j.items||[]).forEach(it=>{
+      const s=it.snippet||{};
+      const id=s.resourceId&&s.resourceId.videoId;
+      if(!id||/^(Private|Deleted) video$/.test(s.title))return;
+      if(!S.videos.some(v=>v.id===id)){S.videos.push({id,title:s.title,channel:ch.name});n++}
+    });
+    tok=j.nextPageToken;if(!tok)break;
+  }
   return n;
 }
 async function syncAll(msgEl){
   let tot=0,fail=0;
   for(const ch of S.channels){
-    try{tot+=await syncChannel(ch)}catch(e){fail++}
+    try{tot+=await syncChannel(ch,1)}catch(e){fail++}
     if(msgEl)msgEl.textContent='Yenileniyor… '+tot+' yeni video';
   }
   S.last=Date.now();save();return{tot,fail};
 }
-$('#addch').onclick=async()=>{
+function renderResults(res){
+  const box=$('#chres');box.innerHTML='';
+  if(!res.length){box.append(h('div',{class:'c',style:'color:#888;margin-top:8px'},'Sonuç bulunamadı.'));return}
+  res.forEach(r=>{
+    const have=S.channels.some(c=>c.id===r.id);
+    const btn=h('button',{class:'b'+(have?' g':''),style:'margin:0;flex:none'},have?'Ekli ✓':'Ekle');
+    btn.onclick=async()=>{
+      if(S.channels.some(c=>c.id===r.id))return;
+      btn.disabled=true;btn.textContent='Ekleniyor…';
+      try{
+        const ch={id:r.id,name:r.name};
+        const n=await syncChannel(ch,2);
+        S.channels.push(ch);save();
+        btn.textContent='Ekli ✓';btn.className='b g';
+        $('#chmsg').textContent=r.name+': '+n+' video eklendi.';renderAdmin();
+      }catch(e){btn.disabled=false;btn.textContent='Ekle';$('#chmsg').textContent='Hata: '+e.message}
+    };
+    box.append(h('div',{class:'v',style:'background:#1c1c1e;border-radius:12px;padding:10px;margin-top:8px'},
+      h('img',{src:r.img,alt:'',style:'width:48px;height:48px;border-radius:50%'}),
+      h('span',{},h('b',{},r.name),h('div',{class:'c',style:'color:#888;font-size:12px;margin-top:2px'},(r.desc||'').slice(0,80))),
+      btn));
+  });
+}
+$('#searchch').onclick=async()=>{
   const m=$('#chmsg'),v=$('#chin').value;
-  if(!v.trim()){m.textContent='Kanal adı (@...) veya bağlantısı yazın.';return}
-  m.textContent='Kanal aranıyor…';$('#addch').disabled=true;
-  try{
-    const id=await resolveChannel(v);
-    if(!id){m.textContent='Kanal bulunamadı. @kanaladi şeklinde ya da kanal sayfasının bağlantısını deneyin.';return}
-    let ch=S.channels.find(c=>c.id===id);
-    if(!ch){ch={id,name:''};S.channels.push(ch)}
-    const n=await syncChannel(ch);save();
-    m.textContent=ch.name+': '+n+' video eklendi.';$('#chin').value='';renderAdmin();
-  }catch(e){m.textContent='Kanal alınamadı (internet ya da aktarma servisi sorunu). Biraz sonra tekrar deneyin ya da videoları tek tek ekleyin.'}
-  finally{$('#addch').disabled=false}
+  if(!v.trim()){m.textContent='Aranacak kanal adını yazın.';return}
+  m.textContent='Aranıyor…';$('#chres').innerHTML='';$('#searchch').disabled=true;
+  try{renderResults(await searchChannels(v));m.textContent=''}
+  catch(e){m.textContent='Hata: '+e.message}
+  finally{$('#searchch').disabled=false}
 };
+$('#chin').addEventListener('keydown',e=>{if(e.key==='Enter')$('#searchch').click()});
 $('#refch').onclick=async()=>{
   const m=$('#chmsg');
   if(!S.channels.length){m.textContent='Henüz kanal eklenmedi.';return}
   const r=await syncAll(m);m.textContent=r.tot+' yeni video'+(r.fail?', '+r.fail+' kanal alınamadı':'')+'.';renderAdmin();
 };
+$('#savekey').onclick=()=>{S.apiKey=$('#apikey').value.trim();save();$('#chmsg').textContent=S.apiKey?'Anahtar kaydedildi.':'Anahtar silindi.'};
 
 /* ---------- PIN ---------- */
 let pinMode=null; // 'enter' | 'new'
@@ -317,7 +352,7 @@ $('#gear').onclick=()=>{
 const admin=$('#admin');
 function openAdmin(){
   destroyPlayer();cur=-1;
-  admin.classList.add('show');renderAdmin();
+  admin.classList.add('show');renderAdmin();$('#apikey').value=S.apiKey||'';
 }
 $('#close').onclick=()=>{
   admin.classList.remove('show');buildFeed();observeAll();
@@ -341,6 +376,7 @@ function renderAdmin(){
         h('span',{},v.title||v.id),
         h('button',{'aria-label':'Sil',onclick:()=>{S.videos=S.videos.filter(x=>x.id!==v.id);save();renderAdmin()}},'✕')));
     });
+    det.append(h('button',{class:'b r',onclick:()=>{if(!confirm(n+' kanalı ve videoları silinsin mi?'))return;S.videos=S.videos.filter(x=>(x.channel||'Diğer')!==n);S.channels=S.channels.filter(c=>c.name!==n);save();renderAdmin()}},'Kanalı tamamen sil'));
     box.append(det);
   });
 }
@@ -382,7 +418,7 @@ $('#add').onclick=async()=>{
 const enc=o=>btoa(unescape(encodeURIComponent(JSON.stringify(o))));
 const dec=s=>JSON.parse(decodeURIComponent(escape(atob(s.trim()))));
 $('#export').onclick=async()=>{
-  const code=enc({videos:S.videos,off:S.off});
+  const code=enc({videos:S.videos,off:S.off,channels:S.channels});
   try{await navigator.clipboard.writeText(code);$('#msg').textContent='Yedek kodu kopyalandı. Başka telefonda "Geri yükle" alanına yapıştırın.'}
   catch(e){$('#import').value=code;$('#msg').textContent='Kopyalama izni yok; kod aşağıdaki alana yazıldı, elle kopyalayın.'}
 };
@@ -390,7 +426,7 @@ $('#doimport').onclick=()=>{
   try{
     const o=dec($('#import').value);
     if(!Array.isArray(o.videos))throw 0;
-    S.videos=o.videos.filter(v=>v&&/^[\w-]{11}$/.test(v.id));S.off=Array.isArray(o.off)?o.off:[];
+    S.videos=o.videos.filter(v=>v&&/^[\w-]{11}$/.test(v.id));S.off=Array.isArray(o.off)?o.off:[];S.channels=Array.isArray(o.channels)?o.channels:[];
     save();$('#import').value='';$('#msg').textContent='Geri yüklendi: '+S.videos.length+' video.';renderAdmin();
   }catch(e){$('#msg').textContent='Kod geçersiz.'}
 };
