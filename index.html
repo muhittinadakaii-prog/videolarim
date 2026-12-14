@@ -66,19 +66,30 @@ button.b.r{background:#7f1d1d}
 .center h1{font-size:26px;margin:0 0 6px}
 .center p{color:#aaa;margin:0 0 20px}
 .center input{max-width:220px;text-align:center;font-size:28px;letter-spacing:10px}
-#start{position:fixed;inset:0;z-index:40;background:#000;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;font-size:22px}
-#start .big{width:120px;height:120px;border-radius:50%;background:#ef4444;display:flex;align-items:center;justify-content:center;font-size:54px}
+#pwrap{position:fixed;inset:0;z-index:5;pointer-events:none;opacity:0;transition:opacity .15s;background:#000}
+#pwrap.on{opacity:1}
+#pwrap iframe{width:100%;height:100%;border:0;pointer-events:none}
+#infobar{position:fixed;left:0;right:0;bottom:0;z-index:6;pointer-events:none;padding:60px 18px calc(28px + env(safe-area-inset-bottom));background:linear-gradient(transparent,rgba(0,0,0,.75));opacity:0}
+#infobar b{display:block;font-size:15px;opacity:.9}
+#infobar span{display:block;font-size:17px;margin-top:4px;line-height:1.3;text-shadow:0 1px 3px #000}
+#pbtn{position:fixed;z-index:7;left:50%;top:50%;width:84px;height:84px;margin:-42px 0 0 -42px;border-radius:50%;background:rgba(0,0,0,.55);display:none;align-items:center;justify-content:center;font-size:38px;pointer-events:none}
+#snd{position:fixed;z-index:12;right:12px;bottom:calc(120px + env(safe-area-inset-bottom));display:none;align-items:center;padding:10px 14px;border:0;border-radius:22px;background:rgba(0,0,0,.65);color:#fff;font-size:15px;font-weight:600}
+
 </style>
 </head>
 <body>
 <div id="feed"></div>
+<div id="pwrap"><div id="yt"></div></div>
+<div id="infobar"></div>
+<div id="pbtn">▶</div>
+<button id="snd" aria-label="Sesi aç">🔇 Sesi aç</button>
 <div id="empty">Henüz video yok.<br>Sağ üstteki ⚙ düğmesinden ebeveyn paneline girip video ekleyin.</div>
 <button id="gear" aria-label="Ebeveyn paneli">⚙</button>
 <button id="sbtn" aria-label="Ara">🔍</button>
 <button id="chip"></button>
 <div id="sbar"><input id="sin" type="search" placeholder="Videolarda ara…" autocomplete="off"><button class="b g" id="sx" style="margin:0">İptal</button></div>
 
-<div id="start"><div class="big">▶</div><div>Başla</div></div>
+
 
 <div class="center" id="pinbox">
   <h1 id="pintitle">PIN girin</h1>
@@ -109,10 +120,10 @@ button.b.r{background:#7f1d1d}
   <h3>KANALLAR VE VİDEOLAR</h3>
   <div id="chlist"></div>
 
-  <h3>YEDEK / BAŞKA TELEFONA AKTAR</h3>
-  <button class="b g" id="export">Yedek kodunu kopyala</button>
-  <textarea id="import" placeholder="Yedek kodunu buraya yapıştırıp Geri yükle'ye basın" style="margin-top:8px"></textarea>
-  <button class="b g" id="doimport">Geri yükle (mevcut listenin yerine geçer)</button>
+  <h3>BAŞKA TELEFONA AKTAR (eş, ikinci cihaz)</h3>
+  <button class="b g" id="export">Paylaşım kodunu kopyala</button>
+  <textarea id="import" placeholder="Diğer telefondan aldığınız kodu buraya yapıştırın" style="margin-top:8px"></textarea>
+  <button class="b g" id="doimport">Kodu uygula (kanalları ekler, videoları getirir)</button>
 
   <h3>PIN</h3>
   <button class="b g" id="chpin">PIN'i değiştir</button>
@@ -148,84 +159,103 @@ let ytReady=new Promise(res=>{
 });
 
 /* ---------- Feed ---------- */
-const feed=$('#feed');
-let list=[],slides=[],cur=-1,player=null,startTimer=null,started=false;
-
+const feed=$('#feed'),pwrap=$('#pwrap'),infobar=$('#infobar'),snd=$('#snd'),pbtn=$('#pbtn');
+let list=[],slides=[],cur=-1,player=null,ready=false,muted=true,state=-1,wd=null;
 let query='';
 function buildFeed(){
-  destroyPlayer();cur=-1;
+  stopVideo();cur=-1;
   feed.innerHTML='';slides=[];
   let base=S.videos.filter(v=>!S.off.includes(v.channel));
   const q=query.toLocaleLowerCase('tr');
   if(q){ list=base.filter(v=>((v.title||'')+' '+(v.channel||'')).toLocaleLowerCase('tr').includes(q)); }
   else list=shuffle(base);
   $('#chip').style.display=q?'block':'none';$('#chip').textContent='“'+query+'” ✕';
-  $('#empty').textContent=q?'Bu aramayla eşleşen video yok.':'';
-  if(!q)$('#empty').innerHTML='Henüz video yok.<br>Sağ üstteki ⚙ düğmesinden ebeveyn paneline girip video veya kanal ekleyin.';
+  if(q)$('#empty').textContent='Bu aramayla eşleşen video yok.';
+  else $('#empty').innerHTML='Henüz video yok.<br>Sağ üstteki ⚙ düğmesinden ebeveyn paneline girip video veya kanal ekleyin.';
   $('#empty').style.display=list.length?'none':'flex';
   list.forEach((v,i)=>{
     const th='https://i.ytimg.com/vi/'+v.id+'/hqdefault.jpg';
     const sl=h('section',{class:'slide'},
       h('div',{class:'bg',style:"background-image:url('"+th+"')"}),
-      h('div',{class:'pl'}),
       h('img',{class:'poster',src:th,alt:''}),
-      h('div',{class:'playbtn'},'▶'),
-      h('div',{class:'shield',onclick:()=>toggle(i)}),
-      h('div',{class:'info'},h('b',{},v.channel||''),h('span',{},v.title||''))
+      h('div',{class:'shield',onclick:()=>toggle(i)})
     );
     feed.appendChild(sl);slides.push(sl);
   });
   feed.scrollTop=0;
-  if(list.length&&started)activate(0);
+  infobar.style.opacity=0;
+  if(list.length)activate(0);
 }
 const io=new IntersectionObserver(es=>{
-  es.forEach(e=>{ if(e.isIntersecting&&e.intersectionRatio>=.6){ const i=slides.indexOf(e.target); if(i>=0&&i!==cur&&started)activate(i);} });
+  es.forEach(e=>{ if(e.isIntersecting&&e.intersectionRatio>=.6){ const i=slides.indexOf(e.target); if(i>=0&&i!==cur)activate(i);} });
 },{root:feed,threshold:[.6]});
 function observeAll(){io.disconnect();slides.forEach(s=>io.observe(s))}
 
-function destroyPlayer(){
-  clearTimeout(startTimer);
-  if(player){try{player.destroy()}catch(e){} player=null}
+function stopVideo(){
+  clearTimeout(wd);
+  pwrap.classList.remove('on');pbtn.style.display='none';state=-1;
+  if(player&&ready){try{player.stopVideo()}catch(e){}}
   slides.forEach(s=>s.classList.remove('playing'));
+}
+function setMuted(m){
+  muted=m;snd.style.display=m?'flex':'none';
+  if(player&&ready){try{m?player.mute():(player.unMute(),player.setVolume(100))}catch(e){}}
+}
+function loadCurrent(){
+  if(!player||!ready||cur<0||!list[cur])return;
+  clearTimeout(wd);
+  try{ if(muted)player.mute(); else player.unMute(); player.loadVideoById(list[cur].id); }catch(e){}
+  const i=cur;
+  // Sesli otomatik oynatma engellenirse sessiz başlat
+  wd=setTimeout(()=>{
+    if(cur===i&&state!==1&&state!==3&&state!==2){ setMuted(true); try{player.playVideo()}catch(e){} }
+  },2500);
 }
 async function activate(i){
   if(i===cur)return;
-  destroyPlayer();cur=i;
-  const sl=slides[i];if(!sl)return;
+  cur=i;pwrap.classList.remove('on');pbtn.style.display='none';state=-1;
+  slides.forEach(s=>s.classList.remove('playing'));
+  const v=list[i];if(!v)return;
+  infobar.innerHTML='';infobar.append(h('b',{},v.channel||''),h('span',{},v.title||''));infobar.style.opacity=1;
   await ytReady;
   if(cur!==i)return;
-  const box=sl.querySelector('.pl');box.innerHTML='';
-  const d=h('div');box.appendChild(d);
-  player=new YT.Player(d,{
-    width:'100%',height:'100%',videoId:list[i].id,
-    playerVars:{autoplay:1,controls:0,rel:0,modestbranding:1,playsinline:1,fs:0,disablekb:1,iv_load_policy:3,origin:location.origin},
-    events:{
-      onReady:e=>{try{e.target.playVideo()}catch(x){}},
-      onStateChange:e=>{
-        if(cur!==i)return;
-        if(e.data===1)sl.classList.add('playing');
-        if(e.data===2)sl.classList.remove('playing');
-        if(e.data===0)next();
-      },
-      onError:()=>{ if(cur===i)setTimeout(next,600); }
-    }
-  });
+  if(!player){
+    player=new YT.Player('yt',{
+      width:'100%',height:'100%',
+      playerVars:{controls:0,rel:0,modestbranding:1,playsinline:1,fs:0,disablekb:1,iv_load_policy:3,mute:1,origin:location.origin},
+      events:{
+        onReady:()=>{ready=true;snd.style.display=muted?'flex':'none';loadCurrent()},
+        onStateChange:e=>{
+          if(cur<0||!slides[cur])return;
+          state=e.data;
+          if(e.data===1){slides[cur].classList.add('playing');pbtn.style.display='none';clearTimeout(wd);if(!scrolling())pwrap.classList.add('on')}
+          if(e.data===2){pbtn.style.display='flex'}
+          if(e.data===0)next();
+        },
+        onError:()=>{ if(cur>=0)setTimeout(next,600); }
+      }
+    });
+  } else if(ready){ loadCurrent(); }
 }
+const scrolling=()=>cur>=0&&Math.abs(feed.scrollTop-cur*feed.clientHeight)>6;
+let sT;
+feed.addEventListener('scroll',()=>{
+  if(scrolling())pwrap.classList.remove('on');
+  clearTimeout(sT);
+  sT=setTimeout(()=>{ if(cur>=0&&!scrolling()&&(state===1||state===2))pwrap.classList.add('on'); },140);
+},{passive:true});
 function next(){
   const n=cur+1;
   if(n<slides.length)feed.scrollTo({top:n*feed.clientHeight,behavior:'smooth'});
   else feed.scrollTo({top:0,behavior:'smooth'});
 }
 function toggle(i){
-  if(i!==cur){activate(i);return}
-  if(!player||!player.getPlayerState)return;
+  if(i!==cur||!player||!ready)return;
+  if(muted){setMuted(false);try{player.playVideo()}catch(e){}return}
   const st=player.getPlayerState();
   if(st===1)player.pauseVideo();else player.playVideo();
 }
-$('#start').addEventListener('click',()=>{
-  $('#start').remove();started=true;
-  if(list.length)activate(0);
-});
+snd.addEventListener('click',()=>{setMuted(false);try{player.playVideo()}catch(e){}});
 
 /* ---------- Arama (sadece onaylı liste içinde) ---------- */
 function setQuery(q){query=q.trim();$('#sbar').classList.remove('show');$('#sin').blur();buildFeed();observeAll();}
@@ -351,7 +381,7 @@ $('#gear').onclick=()=>{
 /* ---------- Admin ---------- */
 const admin=$('#admin');
 function openAdmin(){
-  destroyPlayer();cur=-1;
+  stopVideo();cur=-1;infobar.style.opacity=0;
   admin.classList.add('show');renderAdmin();$('#apikey').value=S.apiKey||'';
 }
 $('#close').onclick=()=>{
@@ -418,24 +448,32 @@ $('#add').onclick=async()=>{
 const enc=o=>btoa(unescape(encodeURIComponent(JSON.stringify(o))));
 const dec=s=>JSON.parse(decodeURIComponent(escape(atob(s.trim()))));
 $('#export').onclick=async()=>{
-  const code=enc({videos:S.videos,off:S.off,channels:S.channels});
-  try{await navigator.clipboard.writeText(code);$('#msg').textContent='Yedek kodu kopyalandı. Başka telefonda "Geri yükle" alanına yapıştırın.'}
+  const names=S.channels.map(c=>c.name);
+  const code=enc({channels:S.channels,off:S.off,manual:S.videos.filter(v=>!names.includes(v.channel)),apiKey:confirm("API anahtarı da koda eklensin mi?\n(Diğer telefonda tekrar yapıştırmanız gerekmez. Kodu sadece eşinize gönderin.)")?S.apiKey:""});
+  try{await navigator.clipboard.writeText(code);$('#msg').textContent='Kod kopyalandı. Mesajla gönderip diğer telefonda ebeveyn panelindeki "Kodu uygula" alanına yapıştırın.'}
   catch(e){$('#import').value=code;$('#msg').textContent='Kopyalama izni yok; kod aşağıdaki alana yazıldı, elle kopyalayın.'}
 };
-$('#doimport').onclick=()=>{
+$('#doimport').onclick=async()=>{
   try{
     const o=dec($('#import').value);
-    if(!Array.isArray(o.videos))throw 0;
-    S.videos=o.videos.filter(v=>v&&/^[\w-]{11}$/.test(v.id));S.off=Array.isArray(o.off)?o.off:[];S.channels=Array.isArray(o.channels)?o.channels:[];
-    save();$('#import').value='';$('#msg').textContent='Geri yüklendi: '+S.videos.length+' video.';renderAdmin();
-  }catch(e){$('#msg').textContent='Kod geçersiz.'}
-};
-$('#chpin').onclick=()=>askPin('new',()=>{$('#msg').textContent='PIN değişti.'});
+    if(!Array.isArray(o.channels)&&!Array.isArray(o.videos))throw 0;
+    if(Array.isArray(o.channels))S.channels=o.channels.filter(c=>c&&/^UC[\w-]{22}$/.test(c.id));
+    if(Array.isArray(o.off))S.off=o.off;
+    const add=(Array.isArray(o.manual)?o.manual:(Array.isArray(o.videos)?o.videos:[])).filter(v=>v&&/^[\w-]{11}$/.test(v.id));
+    add.forEach(v=>{if(!S.videos.some(x=>x.id===v.id))S.videos.push({id:v.id,title:v.title,channel:v.channel})});
+    if(o.apiKey)S.apiKey=o.apiKey;
+    save();$('#apikey').value=S.apiKey||'';$('#import').value='';
+  }catch(e){$('#msg').textContent='Kod geçersiz.';return}
+  $('#msg').textContent='Aktarılıyor, videolar getiriliyor…';
+  const r=await syncAll($('#msg'));
+  $('#msg').textContent='Tamam: '+S.channels.length+' kanal, '+S.videos.length+' video'+(r.fail?' ('+r.fail+' kanal alınamadı, API anahtarını kontrol edin)':'')+'.';
+  renderAdmin();
+};$('#chpin').onclick=()=>askPin('new',()=>{$('#msg').textContent='PIN değişti.'});
 
 /* ---------- init ---------- */
 buildFeed();observeAll();
 if(S.channels.length&&Date.now()-S.last>12*3600*1000){
-  syncAll().then(r=>{if(r.tot&&!started){buildFeed();observeAll()}}).catch(()=>{});
+  syncAll().then(r=>{if(r.tot&&!list.length){buildFeed();observeAll()}}).catch(()=>{});
 }
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 })();
