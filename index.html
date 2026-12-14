@@ -127,6 +127,7 @@ button.b.r{background:#7f1d1d}
 
   <h3>PIN</h3>
   <button class="b g" id="chpin">PIN'i değiştir</button>
+  <p style="color:#666;font-size:12px;margin-top:24px">Uygulama sürümü: 4</p>
 </div>
 
 <script>
@@ -449,10 +450,10 @@ $('#add').onclick=async()=>{
   renderAdmin();
 };
 const enc=o=>btoa(unescape(encodeURIComponent(JSON.stringify(o))));
-const dec=s=>JSON.parse(decodeURIComponent(escape(atob(s.trim()))));
+const dec=s=>{s=s.replace(/\s+/g,"");const m=(s.match(/[A-Za-z0-9+\/=]{20,}/g)||[]).sort((a,b)=>b.length-a.length)[0];return JSON.parse(decodeURIComponent(escape(atob(m||s))))};
 $('#export').onclick=async()=>{
   const names=S.channels.map(c=>c.name);
-  const code=enc({channels:S.channels,off:S.off,manual:S.videos.filter(v=>!names.includes(v.channel)),apiKey:confirm("API anahtarı da koda eklensin mi?\n(Diğer telefonda tekrar yapıştırmanız gerekmez. Kodu sadece eşinize gönderin.)")?S.apiKey:""});
+  const code=enc({channels:S.channels,off:S.off,manual:S.videos.filter(v=>!names.includes(v.channel)),videos:S.videos.filter(v=>!names.includes(v.channel)),apiKey:confirm("API anahtarı da koda eklensin mi?\n(Diğer telefonda tekrar yapıştırmanız gerekmez. Kodu sadece eşinize gönderin.)")?S.apiKey:""});
   try{await navigator.clipboard.writeText(code);$('#msg').textContent='Kod kopyalandı. Mesajla gönderip diğer telefonda ebeveyn panelindeki "Kodu uygula" alanına yapıştırın.'}
   catch(e){$('#import').value=code;$('#msg').textContent='Kopyalama izni yok; kod aşağıdaki alana yazıldı, elle kopyalayın.'}
 };
@@ -466,7 +467,7 @@ $('#doimport').onclick=async()=>{
     add.forEach(v=>{if(!S.videos.some(x=>x.id===v.id))S.videos.push({id:v.id,title:v.title,channel:v.channel})});
     if(o.apiKey)S.apiKey=o.apiKey;
     save();$('#apikey').value=S.apiKey||'';$('#import').value='';
-  }catch(e){$('#msg').textContent='Kod geçersiz.';return}
+  }catch(e){$('#msg').textContent='Kod okunamadı. Kodun tamamını, hiçbir şey eksik olmadan yapıştırdığınızdan emin olun. (Sürüm 4)';return}
   $('#msg').textContent='Aktarılıyor, videolar getiriliyor…';
   const r=await syncAll($('#msg'));
   $('#msg').textContent='Tamam: '+S.channels.length+' kanal, '+S.videos.length+' video'+(r.fail?' ('+r.fail+' kanal alınamadı, API anahtarını kontrol edin)':'')+'.';
