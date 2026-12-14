@@ -117,7 +117,7 @@ button.b.r{background:#7f1d1d}
   <button class="b" id="add">Ekle</button>
   <div id="msg"></div>
 
-  <h3>KANALLAR VE VİDEOLAR</h3>
+  <h3>EKLİ KANALLAR (açıp kapatabilir, videolarını görebilirsiniz)</h3>
   <div id="chlist"></div>
 
   <h3>BAŞKA TELEFONA AKTAR (eş, ikinci cihaz)</h3>
@@ -325,7 +325,7 @@ function renderResults(res){
       if(S.channels.some(c=>c.id===r.id))return;
       btn.disabled=true;btn.textContent='Ekleniyor…';
       try{
-        const ch={id:r.id,name:r.name};
+        const ch={id:r.id,name:r.name,img:r.img};
         const n=await syncChannel(ch,2);
         S.channels.push(ch);save();
         btn.textContent='Ekli ✓';btn.className='b g';
@@ -390,16 +390,19 @@ $('#close').onclick=()=>{
 function renderAdmin(){
   const box=$('#chlist');box.innerHTML='';
   const groups={};
+  S.channels.forEach(c=>{if(c.name)groups[c.name]=groups[c.name]||[]});
   S.videos.forEach(v=>{(groups[v.channel||'Diğer']=groups[v.channel||'Diğer']||[]).push(v)});
   const names=Object.keys(groups).sort((a,b)=>a.localeCompare(b,'tr'));
-  if(!names.length)box.append(h('div',{class:'c',style:'color:#888'},'Henüz video eklenmedi.'));
+  if(!names.length)box.append(h('div',{class:'c',style:'color:#888'},'Henüz kanal ya da video eklenmedi.'));
   names.forEach(n=>{
     const sw=h('label',{class:'sw',onclick:e=>e.stopPropagation()});
     const cb=h('input',{type:'checkbox'});cb.checked=!S.off.includes(n);
     cb.onchange=()=>{S.off=S.off.filter(x=>x!==n);if(!cb.checked)S.off.push(n);save()};
     sw.append(cb,h('i'));
     const det=h('details',{class:'ch'},
-      h('summary',{},h('span',{class:'n'},n),h('span',{class:'c'},groups[n].length+' video'),sw));
+      h('summary',{},
+        (()=>{const c=S.channels.find(x=>x.name===n);return c&&c.img?h('img',{src:c.img,alt:'',style:'width:32px;height:32px;border-radius:50%;flex:none'}):h('span',{style:'width:32px;height:32px;border-radius:50%;background:#333;flex:none;display:inline-flex;align-items:center;justify-content:center'},'📺')})(),
+        h('span',{class:'n'},n),h('span',{class:'c'},groups[n].length+' video'),sw));
     groups[n].forEach(v=>{
       det.append(h('div',{class:'v'},
         h('img',{src:'https://i.ytimg.com/vi/'+v.id+'/default.jpg',alt:''}),
