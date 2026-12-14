@@ -9,6 +9,9 @@
 <meta name="apple-mobile-web-app-title" content="Videolarım">
 <meta name="theme-color" content="#000000">
 <link rel="manifest" href="manifest.webmanifest">
+<link rel="preconnect" href="https://www.youtube.com">
+<link rel="preconnect" href="https://i.ytimg.com">
+<link rel="preconnect" href="https://www.google.com">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" href="icon-192.png">
 <title>Videolarım</title>
@@ -83,7 +86,7 @@ button.b.r{background:#7f1d1d}
 <div id="feed"></div>
 <div id="pwrap"><div id="yt"></div></div>
 <div id="infobar"></div>
-<div id="pbtn">▶</div>
+
 <div id="touch"></div>
 <button id="snd" aria-label="Sesi aç">🔇 Sesi aç</button>
 <div id="empty">Henüz video yok.<br>Sağ üstteki ⚙ düğmesinden ebeveyn paneline girip video ekleyin.</div>
@@ -130,7 +133,7 @@ button.b.r{background:#7f1d1d}
 
   <h3>PIN</h3>
   <button class="b g" id="chpin">PIN'i değiştir</button>
-  <p style="color:#666;font-size:12px;margin-top:24px">Uygulama sürümü: 5</p>
+  <p style="color:#666;font-size:12px;margin-top:24px">Uygulama sürümü: 6</p>
 </div>
 
 <script>
@@ -163,7 +166,7 @@ let ytReady=new Promise(res=>{
 });
 
 /* ---------- Feed ---------- */
-const feed=$('#feed'),pwrap=$('#pwrap'),infobar=$('#infobar'),snd=$('#snd'),pbtn=$('#pbtn'),touch=$('#touch');
+const feed=$('#feed'),pwrap=$('#pwrap'),infobar=$('#infobar'),snd=$('#snd'),pbtn={style:{}},touch=$('#touch');
 const track=h('div',{id:'track'});feed.appendChild(track);
 let list=[],slides=[],cur=-1,player=null,ready=false,muted=true,state=-1,wd=null,drag=false,moved=false;
 let query='';
@@ -215,7 +218,7 @@ function checkSound(){
 function loadCurrent(){
   if(!player||!ready||cur<0||!list[cur])return;
   clearTimeout(wd);
-  try{ if(muted)player.mute(); else player.unMute(); player.loadVideoById(list[cur].id); }catch(e){}
+  try{ if(muted)player.mute(); else player.unMute(); player.loadVideoById({videoId:list[cur].id,suggestedQuality:'large'}); }catch(e){}
   const i=cur;
   // Sesli otomatik oynatma engellenirse sessiz başlat
   wd=setTimeout(()=>{
@@ -240,7 +243,7 @@ async function activate(i){
           if(cur<0||!slides[cur])return;
           state=e.data;
           if(e.data===1){slides[cur].classList.add('playing');pbtn.style.display='none';clearTimeout(wd);if(!(drag&&moved))pwrap.classList.add('on')}
-          if(e.data===2){pbtn.style.display='flex'}
+          if(e.data===2){pwrap.classList.remove('on')}
           if(e.data===0)next();
         },
         onError:()=>{ if(cur>=0)setTimeout(next,600); }
@@ -253,7 +256,7 @@ function go(i){
   i=Math.max(0,Math.min(slides.length-1,i));
   if(i===cur){
     place(true,0);
-    setTimeout(()=>{ if(!drag&&(state===1||state===2))pwrap.classList.add('on') },290);
+    setTimeout(()=>{ if(!drag&&state===1)pwrap.classList.add('on') },290);
     return;
   }
   pwrap.classList.remove('on');
